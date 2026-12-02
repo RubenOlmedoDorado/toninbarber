@@ -23,6 +23,9 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Faltan datos obligatorios' });
   }
 
+  const cleanPhone = phone.toString().replace(/\s+/g, '').trim();
+  const cleanPin = pin.toString().trim();
+
   console.log('Existe Email:', !!process.env.GOOGLE_CLIENT_EMAIL);
   console.log('Existe Key:', !!process.env.GOOGLE_PRIVATE_KEY);
 
@@ -56,6 +59,12 @@ export default async function handler(req, res) {
     const endDate = new Date(startDate.getTime() + duracionConMargen * 60000);
     const endDateTimeIso = formatMadridRfc3339(endDate);
 
+    // Validar antelación mínima de 3 horas
+    const MIN_ADVANCE_MS = 3 * 60 * 60 * 1000;
+    if (startDate < new Date(Date.now() + MIN_ADVANCE_MS)) {
+      return res.status(400).json({ error: 'Las reservas requieren al menos 3 horas de antelación.' });
+    }
+
     // 1. Buscar colisiones (captura todo el día natural en Europe/Madrid)
     const dayStart = parseMadridDateTime(date, '00:00').dateObj.toISOString();
     const dayEnd = parseMadridDateTime(date, '23:59:59').dateObj.toISOString();
@@ -75,7 +84,7 @@ export default async function handler(req, res) {
       throw listError;
     }
 
-    const events = response.data.items || [];
+    const events = (response.data.items || []).filter(ev => ev.status !== 'cancelled');
     
     const dayOfWeek = getMadridDayOfWeek(date);
     if (dayOfWeek === 0) return res.status(400).json({ error: 'El peluquero no puede los domingos (cerrado por descanso)' });
@@ -97,25 +106,34 @@ export default async function handler(req, res) {
 
     let hasOverlap = false;
     for (let ev of events) {
-      // Comprobar bloqueo por día libre o festivo
+      const evStart = new Date(ev.start.dateTime || ev.start.date);
+      const evEnd = new Date(ev.end.dateTime || ev.end.date);
+      const privateProps = ev.extendedProperties?.private || {};
+
+      // Comprobar bloqueo por día completo o tramo horario
       if (ev.summary) {
         const summaryLower = ev.summary.toLowerCase();
-        if (summaryLower.includes('cerrado') || summaryLower.includes('libre') || summaryLower.includes('bloqueado')) {
+        const isFullDayBlock = privateProps.isFullDay === 'true' || (!ev.start?.dateTime && ev.start?.date);
+
+        if (
+          summaryLower.includes('cerrado') ||
+          summaryLower.includes('libre') ||
+          (summaryLower.includes('bloqueado') && isFullDayBlock)
+        ) {
           return res.status(400).json({ 
             error: 'El peluquero no puede ese día. Por favor, elige otra fecha.' 
           });
         }
       }
 
-      const evStart = new Date(ev.start.dateTime || ev.start.date);
-      const evEnd = new Date(ev.end.dateTime || ev.end.date);
-      const evStatus = ev.extendedProperties?.private?.status;
+      const evStatus = privateProps.status;
       const isConcluded = evStatus === 'attended' || evStatus === 'no_show' || evEnd <= new Date();
+      const evPhoneNormalized = (privateProps.phone || '').toString().replace(/\s+/g, '').trim();
+      const evDescNormalized = (ev.description || '').replace(/\s+/g, '');
       
       if (
         !isConcluded &&
-        ((ev.description && ev.description.includes(phone)) || 
-        (ev.extendedProperties?.private?.phone === phone))
+        (evPhoneNormalized === cleanPhone || evDescNormalized.includes(cleanPhone))
       ) {
         return res.status(400).json({ error: 'Ya tienes una cita activa reservada para este día' });
       }
@@ -141,7 +159,7 @@ export default async function handler(req, res) {
         calendarId,
         timeMin: checkMin,
         timeMax: checkMax,
-        privateExtendedProperty: "phone=" + phone,
+        privateExtendedProperty: "phone=" + cleanPhone,
         singleEvents: true
       });
       console.log('Lectura anti-spam 6 dias exitosa, items:', spamCheck.data.items?.length);
@@ -158,7 +176,7 @@ export default async function handler(req, res) {
         calendarId,
         timeMin: checkMin,
         timeMax: checkMax,
-        q: phone,
+        q: cleanPhone,
         singleEvents: true
       });
       spamEvents = spamCheckQ.data.items || [];
@@ -175,7 +193,9 @@ export default async function handler(req, res) {
 
       const evStart = new Date(ev.start.dateTime || ev.start.date);
       // Validar si realmente pertenece a este telefono (en q:phone podria ser coincidencia parcial)
-      const isOwner = (ev.extendedProperties?.private?.phone === phone) || (ev.description && ev.description.includes(phone));
+      const evPhoneNormalized = (ev.extendedProperties?.private?.phone || '').toString().replace(/\s+/g, '').trim();
+      const evDescNormalized = (ev.description || '').replace(/\s+/g, '');
+      const isOwner = evPhoneNormalized === cleanPhone || evDescNormalized.includes(cleanPhone);
       if (isOwner) {
         // Ignorar la hora para que el cálculo sea por día natural en España
         const d1 = new Date(formatMadridDate(startDate));
@@ -192,7 +212,7 @@ export default async function handler(req, res) {
     // 2. Crear evento en Google Calendar
     const event = {
       summary: `Cita: ${name} - ${serviceName}`,
-      description: `Telefono: ${phone}`,
+      description: `Telefono: ${cleanPhone}`,
       start: {
         dateTime: startDateTimeIso,
         timeZone: MADRID_TIMEZONE,
@@ -203,8 +223,8 @@ export default async function handler(req, res) {
       },
       extendedProperties: {
         private: {
-          phone: phone.toString().trim(),
-          pin: pin.toString().trim()
+          phone: cleanPhone,
+          pin: cleanPin
         }
       }
     };

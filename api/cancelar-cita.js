@@ -10,7 +10,7 @@ export default async function handler(req, res) {
   const queryEventId = req.query?.eventId || req.query?.token;
   const targetId = eventId || token || queryEventId;
 
-  const cleanPhone = (phone || req.query?.phone || '').toString().trim();
+  const cleanPhone = (phone || req.query?.phone || '').toString().replace(/\s+/g, '').trim();
   const cleanPin = (pin || req.query?.pin || '').toString().trim();
 
   // Validar que al menos tengamos un ID o teléfono/PIN
@@ -66,24 +66,41 @@ export default async function handler(req, res) {
         const listRes = await calendar.events.list({
           calendarId,
           privateExtendedProperty: `phone=${cleanPhone}`,
-          singleEvents: true
+          singleEvents: true,
+          orderBy: 'startTime'
         });
         let items = listRes.data.items || [];
         if (items.length === 0) {
           const fallback = await calendar.events.list({
             calendarId,
             q: cleanPhone,
-            singleEvents: true
+            singleEvents: true,
+            orderBy: 'startTime'
           });
-          items = (fallback.data.items || []).filter(ev => 
-            (ev.extendedProperties?.private?.phone === cleanPhone) || 
-            (ev.description && ev.description.includes(cleanPhone))
-          );
+          items = (fallback.data.items || []).filter(ev => {
+            const evPhone = (ev.extendedProperties?.private?.phone || '').toString().replace(/\s+/g, '').trim();
+            const evDesc = (ev.description || '').replace(/\s+/g, '');
+            return evPhone === cleanPhone || evDesc.includes(cleanPhone);
+          });
         }
 
-        const match = items.find(ev => 
-          ev.extendedProperties?.private?.pin === cleanPin && ev.status !== 'cancelled'
-        );
+        const matchingItems = items.filter(ev => {
+          if (ev.status === 'cancelled') return false;
+          const evPin = ev.extendedProperties?.private?.pin?.toString().trim();
+          const evToken = ev.extendedProperties?.private?.token?.toString().trim();
+          return (evPin && evPin === cleanPin) || (evToken && evToken.toUpperCase() === cleanPin.toUpperCase());
+        });
+
+        // Priorizar citas vigentes/futuras para evitar borrar una cita histórica antigua
+        const now = new Date();
+        const isEventVigente = (ev) => {
+          const status = ev.extendedProperties?.private?.status || 'pending';
+          if (status === 'attended' || status === 'no_show') return false;
+          const evEndRaw = ev.end?.dateTime || ev.end?.date;
+          return evEndRaw ? new Date(evEndRaw) > now : false;
+        };
+
+        const match = matchingItems.find(isEventVigente);
         if (match) {
           targetEventId = match.id;
         }

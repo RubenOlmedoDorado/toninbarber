@@ -28,7 +28,11 @@ function ModalReprogramar({ cita, adminToken, onClose, onRescheduled }) {
     setErrorModal('');
 
     const duracion = cita.duracion || 30;
-    fetch(`/api/disponibilidad?date=${newDate}&duracion=${duracion}`)
+    fetch(`/api/disponibilidad?date=${newDate}&duracion=${duracion}&isAdmin=true`, {
+      headers: {
+        'x-admin-pass': adminToken
+      }
+    })
       .then(res => res.json())
       .then(data => {
         const slots = data.disponibles || [];
@@ -46,7 +50,7 @@ function ModalReprogramar({ cita, adminToken, onClose, onRescheduled }) {
       .finally(() => {
         setCargandoHoras(false);
       });
-  }, [newDate, cita.duracion]);
+  }, [newDate, cita.duracion, adminToken]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

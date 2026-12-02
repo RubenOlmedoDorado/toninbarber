@@ -9,6 +9,7 @@ export default async function handler(req, res) {
 
   const phone = req.body?.phone || req.query?.phone;
   const pin = req.body?.pin || req.query?.pin;
+  const requestedEventId = (req.body?.eventId || req.query?.eventId || '').toString().trim();
 
   if (!phone || !pin) {
     return res.status(400).json({ error: 'El teléfono y el PIN son obligatorios' });
@@ -78,8 +79,8 @@ export default async function handler(req, res) {
       });
     }
 
-    // CASO 2: La cita existe para este teléfono, comprobar si el PIN coincide
-    const matchingEvent = activeEvents.find(ev => {
+    // CASO 2: La cita existe para este teléfono, comprobar todas las que coinciden con el PIN/token
+    const matchingEvents = activeEvents.filter(ev => {
       const evPin = ev.extendedProperties?.private?.pin?.toString().trim();
       const evToken = ev.extendedProperties?.private?.token?.toString().trim();
       if (evPin && evPin === cleanPin) return true;
@@ -87,10 +88,39 @@ export default async function handler(req, res) {
       return false;
     });
 
-    if (!matchingEvent) {
+    if (matchingEvents.length === 0) {
       return res.status(401).json({ 
         error: 'El PIN introducido es incorrecto. Por favor, comprueba tu código de 4 dígitos.' 
       });
+    }
+
+    // Separar citas vigentes/futuras frente a citas pasadas o concluidas (attended / no_show)
+    const now = new Date();
+    const isEventVigente = (ev) => {
+      const status = ev.extendedProperties?.private?.status || 'pending';
+      if (status === 'attended' || status === 'no_show') return false;
+      const evEndRaw = ev.end?.dateTime || ev.end?.date;
+      if (!evEndRaw) return false;
+      return new Date(evEndRaw) > now;
+    };
+
+    // Ordenar ascendentemente por fecha de inicio para garantizar prioridad cronológica
+    const sortedMatches = [...matchingEvents].sort((a, b) => {
+      const aStart = new Date(a.start?.dateTime || a.start?.date || 0).getTime();
+      const bStart = new Date(b.start?.dateTime || b.start?.date || 0).getTime();
+      return aStart - bStart;
+    });
+
+    const vigentes = sortedMatches.filter(isEventVigente);
+    const pasadas = sortedMatches.filter(ev => !isEventVigente(ev));
+
+    let matchingEvent = null;
+    if (vigentes.length > 0) {
+      // Si el cliente envió un eventId concreto y sigue vigente, priorizar ese exacto; si no, la cita vigente más próxima
+      matchingEvent = (requestedEventId && vigentes.find(ev => ev.id === requestedEventId)) || vigentes[0];
+    } else {
+      // Si no hay ninguna cita vigente/futura, devolver el eventId solicitado (si está en pasadas) o la más reciente del historial
+      matchingEvent = (requestedEventId && pasadas.find(ev => ev.id === requestedEventId)) || pasadas[pasadas.length - 1];
     }
 
     // Extraer datos formateados para el cliente con la zona horaria correcta de España (Europe/Madrid)

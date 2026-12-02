@@ -87,6 +87,16 @@ export default async function handler(req, res) {
     }
 
     const now = new Date();
+    const adminPass = req.headers['x-admin-pass'];
+    const envPass = process.env.ADMIN_PASS;
+    const cleanEnvPass = (envPass || '').replace(/^["']|["']$/g, '').trim();
+    const isAuthenticatedAdmin =
+      req.query.isAdmin === 'true' &&
+      Boolean(adminPass) &&
+      (adminPass === envPass || adminPass === cleanEnvPass);
+
+    const MIN_ADVANCE_MS = 3 * 60 * 60 * 1000;
+    const minAllowedStart = new Date(now.getTime() + MIN_ADVANCE_MS);
     const disponibles = [];
 
     // 4. Generar bloques cada 15 min y filtrar colisiones en horario exacto de Madrid
@@ -102,8 +112,8 @@ export default async function handler(req, res) {
         const { dateObj: slotStart } = parseMadridDateTime(date, timeStr);
         const slotEnd = new Date(slotStart.getTime() + totalSlotMinutes * 60000);
 
-        // Si la fecha es hoy, descartar horas que ya hayan pasado respecto a la hora actual
-        if (slotStart <= now) {
+        // Para clientes: exigir al menos 3 horas de antelación; para admin autenticado: solo descartar horas pasadas
+        if (isAuthenticatedAdmin ? slotStart <= now : slotStart < minAllowedStart) {
           currentMinutes += 15;
           continue;
         }

@@ -125,10 +125,16 @@ const MisCitas = ({ onClose }) => {
 
       // Verificación en segundo plano con el backend para sincronizar estado attended/no_show
       if (stored.phone && stored.pin) {
+        const storedEventId = stored.eventId || stored.token || stored.id || '';
+        const syncPayload = {
+          phone: stored.phone,
+          pin: stored.pin,
+          ...(storedEventId ? { eventId: storedEventId } : {})
+        };
         fetch('/api/mis-citas', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone: stored.phone, pin: stored.pin })
+          body: JSON.stringify(syncPayload)
         })
           .then(res => res.json())
           .then(data => {
@@ -138,6 +144,7 @@ const MisCitas = ({ onClose }) => {
                 setActiveBooking(null);
               } else {
                 const updated = { ...stored, ...data.cita };
+                localStorage.setItem('tonin_cita_activa', 'true');
                 localStorage.setItem('tonin_cita', JSON.stringify(updated));
                 localStorage.setItem('tonin_bookings', JSON.stringify([updated]));
                 setActiveBooking(updated);

@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { serviciosData } from './Servicios';
 
+const getTodayMadridDate = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date());
+
 const FormularioReserva = ({ service, onClose }) => {
   const [paso, setPaso] = useState(1);
   const [formData, setFormData] = useState({
@@ -382,6 +385,7 @@ const FormularioReserva = ({ service, onClose }) => {
               <input 
                 type="date" 
                 required 
+                min={getTodayMadridDate()}
                 className="w-full bg-surface-container border border-outline-variant/40 rounded-xl px-3 py-2.5 text-on-surface focus:border-primary focus:bg-surface-container-high outline-none transition-all text-sm [color-scheme:dark]" 
                 value={formData.date} 
                 onChange={(e) => { setFormData({...formData, date: e.target.value, time: ''}); }} 
